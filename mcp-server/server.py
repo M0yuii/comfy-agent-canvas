@@ -18,6 +18,7 @@ from core.engine import (
     discover_assets,
     generate_image,
     get_gallery_file,
+    is_video_ext,
     list_gallery,
     read_image_base64,
 )
@@ -43,8 +44,8 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "preset": {"type": "string", "description": "可选：一键画风配方 ID（通过 canvas_list_models 查看）"},
                 "checkpoint": {"type": "string", "description": "可选：临时指定本地 Checkpoint 文件名"},
-                "width": {"type": "integer", "description": "图片宽度（512~1536），留空用默认", "default": 1024},
-                "height": {"type": "integer", "description": "图片高度（512~1536），留空用默认", "default": 1024},
+                "width": {"type": "integer", "description": "图片/视频宽度（256~2048），自定义工作流留空则保留工作流默认尺寸"},
+                "height": {"type": "integer", "description": "图片/视频高度（256~2048），自定义工作流留空则保留工作流默认尺寸"},
                 "steps": {"type": "integer", "description": "采样步数（可选）"},
                 "cfg": {"type": "number", "description": "CFG 提示词相关性（可选）"},
                 "seed": {"type": "integer", "description": "随机种子（可选，留空自动随机）"},
@@ -74,8 +75,13 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "denoise": {
                     "type": "number",
-                    "description": "图生图重绘幅度（0.05~1.0，默认 0.65，越小越接近原图）",
+                    "description": "图生图重绘幅度（0.05~1.0，默认 0.65，越小越接近原图；视频工作流会自动保持原设）",
                     "default": 0.65,
+                },
+                "keep_workflow_params": {
+                    "type": "boolean",
+                    "description": "自定义工作流下是否保留工作流自带的尺寸/步数/CFG（视频/特化工作流建议 true）",
+                    "default": False,
                 },
                 "return_preview": {
                     "type": "boolean",
@@ -163,19 +169,26 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
             p = get_gallery_file(source, fname)
             meta_file = p.parent / f"{p.stem}.meta.json"
             meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.is_file() else None
-            info = {"ok": True, "source": source, "filename": p.name, "path": str(p), "meta": meta}
-            b64, mime = read_image_base64(p, max_side=1024)
-            return {
-                "content": [
-                    {"type": "text", "text": json.dumps(info, ensure_ascii=False, indent=2)},
-                    {"type": "image", "data": b64, "mimeType": mime},
-                ]
+            media_type = "video" if is_video_ext(p.suffix) else "image"
+            info = {
+                "ok": True,
+                "source": source,
+                "filename": p.name,
+                "media_type": media_type,
+                "path": str(p),
+                "meta": meta,
             }
+            blocks: list[dict[str, Any]] = [{"type": "text", "text": json.dumps(info, ensure_ascii=False, indent=2)}]
+            if media_type == "image":
+                b64, mime = read_image_base64(p, max_side=1024)
+                blocks.append({"type": "image", "data": b64, "mimeType": mime})
+            return {"content": blocks}
         items = list_gallery(source=source, limit=int(args.get("limit", 15) or 15))
         compact = [
             {
                 "source": it["source"],
                 "name": it["name"],
+                "media_type": it.get("media_type", "image"),
                 "mtime": it["mtime"],
                 "size_kb": it["size_kb"],
                 "prompt": (it["meta"] or {}).get("prompt", "")[:140],
@@ -204,18 +217,22 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
             upscale_denoise=float(args.get("upscale_denoise", 0.35)),
             image_path=str(args.get("image_path", "") or ""),
             denoise=float(args.get("denoise", 0.65)),
+            keep_workflow_params=bool(args.get("keep_workflow_params", False)),
         )
-        blocks: list[dict[str, Any]] = [
+        is_video = res.get("media_type") == "video"
+        label = "视频生成完成" if is_video else "画图完成"
+        blocks = [
             {
                 "type": "text",
                 "text": (
-                    f"画图完成！耗时 {res['elapsed_sec']}s，种子 {res['seed']}。\n"
+                    f"{label}！耗时 {res['elapsed_sec']}s，种子 {res['seed']}。\n"
+                    f"媒体类型：{res.get('media_type', 'image')}\n"
                     f"画库归档路径：{res['file_path']}\n"
                     f"最新预览路径：{res['last_draw_path']}"
                 ),
             }
         ]
-        if args.get("return_preview", True) is not False:
+        if not is_video and args.get("return_preview", True) is not False:
             b64, mime = read_image_base64(Path(res["file_path"]), max_side=1024)
             blocks.append({"type": "image", "data": b64, "mimeType": mime})
         return {"content": blocks}

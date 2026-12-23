@@ -369,18 +369,94 @@ def _replace_placeholders(obj: Any, mapping: dict[str, Any]) -> Any:
     return obj
 
 
+_VIDEO_CLASS_HINTS = (
+    "EmptyHunyuanLatentVideo",
+    "EmptyLTXVLatentVideo",
+    "EmptyMochiLatentVideo",
+    "EmptyLatentVideo",
+    "WanImageToVideo",
+    "WanFirstLastFrameToVideo",
+    "WanVideoSampler",
+    "WanVideoImageToVideoEncode",
+    "WanVideoEmptyEmbeds",
+    "WanVideoTextEncode",
+    "WanVideoTextEncodeSingle",
+    "LTXVImgToVideo",
+    "LTXVConditioning",
+    "VHS_VideoCombine",
+    "SaveVideo",
+    "CreateVideo",
+)
+
+_SIZE_NODE_TYPES = (
+    "EmptyLatentImage",
+    "EmptySD3LatentImage",
+    "EmptyFlux2LatentImage",
+    "EmptyHunyuanLatentVideo",
+    "EmptyLTXVLatentVideo",
+    "EmptyMochiLatentVideo",
+    "EmptyLatentVideo",
+    "WanImageToVideo",
+    "WanFirstLastFrameToVideo",
+    "WanVideoImageToVideoEncode",
+    "WanVideoEmptyEmbeds",
+    "LTXVImgToVideo",
+)
+
+
+def _trace_text_node(wf: dict[str, Any], ref: Any, depth: int = 4) -> str | None:
+    """Trace an upstream conditioning link to find the originating text-encode node ID."""
+    if depth < 0 or not isinstance(ref, list) or not ref:
+        return None
+    nid = str(ref[0])
+    slot = int(ref[1]) if len(ref) > 1 and isinstance(ref[1], int) else 0
+    node = wf.get(nid)
+    if not isinstance(node, dict):
+        return None
+    inp = node.get("inputs", {})
+    if isinstance(inp, dict) and isinstance(inp.get("text"), str):
+        return nid
+    if depth == 0 or not isinstance(inp, dict):
+        return None
+
+    # Dual-conditioning nodes map output slot 0 -> positive, slot 1 -> negative
+    if "positive" in inp and "negative" in inp:
+        key = "positive" if slot == 0 else "negative"
+        found = _trace_text_node(wf, inp.get(key), depth - 1)
+        if found:
+            return found
+
+    for key in ("conditioning", "conditioning_1", "positive", "prompt", "text"):
+        if key in inp and isinstance(inp[key], list):
+            found = _trace_text_node(wf, inp[key], depth - 1)
+            if found:
+                return found
+    return None
+
+
+def _is_video_workflow(wf: dict[str, Any]) -> bool:
+    for node in wf.values():
+        if isinstance(node, dict) and node.get("class_type") in _VIDEO_CLASS_HINTS:
+            return True
+    return False
+
+
 def build_custom_workflow(
     workflow_stem: str,
     *,
     prompt: str,
-    negative_prompt: str,
-    width: int,
-    height: int,
+    negative_prompt: str | None = None,
+    width: int | None = None,
+    height: int | None = None,
     seed: int,
     steps: int | None = None,
     cfg_scale: float | None = None,
     uploaded_image: str = "",
     denoise: float = 0.65,
+    default_width: int = 1024,
+    default_height: int = 1024,
+    default_steps: int = 20,
+    default_cfg: float = 5.5,
 ) -> dict[str, Any]:
     wf_file = WORKFLOWS_DIR / f"{workflow_stem}.json"
     if not wf_file.is_file():
@@ -392,66 +468,135 @@ def build_custom_workflow(
     if has_placeholders:
         mapping = {
             "{{prompt}}": prompt,
-            "{{negative_prompt}}": negative_prompt,
-            "{{width}}": int(width),
-            "{{height}}": int(height),
+            "{{negative_prompt}}": negative_prompt or "",
+            "{{width}}": int(width if width is not None else default_width),
+            "{{height}}": int(height if height is not None else default_height),
             "{{seed}}": int(seed),
-            "{{steps}}": int(steps) if steps is not None else 20,
-            "{{cfg}}": float(cfg_scale) if cfg_scale is not None else 5.5,
+            "{{steps}}": int(steps if steps is not None else default_steps),
+            "{{cfg}}": float(cfg_scale if cfg_scale is not None else default_cfg),
             "{{image}}": uploaded_image,
             "{{denoise}}": float(denoise),
         }
         return _replace_placeholders(wf, mapping)
 
-    # Smart auto-detection for raw ComfyUI API exports
+    # Smart auto-detection for raw ComfyUI API exports (supports image & video workflows)
     wf = copy.deepcopy(wf)
-    primary_sampler: dict[str, Any] | None = None
-    for node in wf.values():
-        if isinstance(node, dict) and node.get("class_type") in ("KSampler", "KSamplerAdvanced"):
-            primary_sampler = node
-            break
+    is_video_wf = _is_video_workflow(wf)
+    neg_clean = negative_prompt.strip() if isinstance(negative_prompt, str) else ""
+
+    ksampler_adv_count = sum(
+        1 for n in wf.values() if isinstance(n, dict) and n.get("class_type") == "KSamplerAdvanced"
+    )
 
     pos_id: str | None = None
     neg_id: str | None = None
-    if primary_sampler:
-        inp = primary_sampler.get("inputs", {})
-        if isinstance(inp.get("positive"), list) and inp["positive"]:
-            pos_id = str(inp["positive"][0])
-        if isinstance(inp.get("negative"), list) and inp["negative"]:
-            neg_id = str(inp["negative"][0])
-        if "seed" in inp:
-            inp["seed"] = int(seed)
-        if "noise_seed" in inp:
-            inp["noise_seed"] = int(seed)
-        if steps is not None and "steps" in inp:
-            inp["steps"] = int(steps)
-        if cfg_scale is not None and "cfg" in inp:
-            inp["cfg"] = float(cfg_scale)
-        if uploaded_image and "denoise" in inp:
-            inp["denoise"] = max(0.05, min(1.0, float(denoise)))
 
-    if pos_id and pos_id in wf and "text" in wf[pos_id].get("inputs", {}):
+    # Locate positive/negative conditioning sources from samplers or guiders
+    for node in wf.values():
+        if not isinstance(node, dict):
+            continue
+        ctype = node.get("class_type", "")
+        inp = node.get("inputs", {})
+        if not isinstance(inp, dict):
+            continue
+        if ctype in ("KSampler", "KSamplerAdvanced", "SamplerCustom", "CFGGuider", "DualCFGGuider"):
+            if not pos_id and "positive" in inp:
+                pos_id = _trace_text_node(wf, inp.get("positive"))
+            if not neg_id and "negative" in inp:
+                neg_id = _trace_text_node(wf, inp.get("negative"))
+        elif ctype == "SamplerCustomAdvanced" and isinstance(inp.get("guider"), list):
+            guider = wf.get(str(inp["guider"][0]))
+            if isinstance(guider, dict):
+                ginp = guider.get("inputs", {})
+                if not pos_id and "positive" in ginp:
+                    pos_id = _trace_text_node(wf, ginp.get("positive"))
+                if not neg_id and "negative" in ginp:
+                    neg_id = _trace_text_node(wf, ginp.get("negative"))
+        if pos_id and neg_id:
+            break
+
+    # Inject prompts into traced text nodes or Kijai WanVideoWrapper text nodes
+    prompt_injected = False
+    if pos_id and pos_id in wf and isinstance(wf[pos_id].get("inputs", {}).get("text"), str):
         wf[pos_id]["inputs"]["text"] = prompt
-    else:
-        for node in wf.values():
-            if isinstance(node, dict) and node.get("class_type") == "CLIPTextEncode":
-                node.setdefault("inputs", {})["text"] = prompt
-                break
-
-    if neg_id and neg_id in wf and "text" in wf[neg_id].get("inputs", {}):
-        wf[neg_id]["inputs"]["text"] = negative_prompt
+        prompt_injected = True
+    if neg_clean and neg_id and neg_id in wf and neg_id != pos_id and isinstance(wf[neg_id].get("inputs", {}).get("text"), str):
+        wf[neg_id]["inputs"]["text"] = neg_clean
 
     for node in wf.values():
         if not isinstance(node, dict):
             continue
         ctype = node.get("class_type", "")
         inp = node.get("inputs", {})
-        if ctype in ("EmptyLatentImage", "EmptySD3LatentImage", "EmptyFlux2LatentImage"):
-            if "width" in inp:
+        if not isinstance(inp, dict):
+            continue
+
+        if ctype == "WanVideoTextEncode":
+            if "positive_prompt" in inp:
+                inp["positive_prompt"] = prompt
+                prompt_injected = True
+            if neg_clean and "negative_prompt" in inp:
+                inp["negative_prompt"] = neg_clean
+        elif ctype == "WanVideoTextEncodeSingle" and "prompt" in inp:
+            inp["prompt"] = prompt
+            prompt_injected = True
+
+    if not prompt_injected:
+        for nid, node in wf.items():
+            if nid == neg_id or not isinstance(node, dict):
+                continue
+            if node.get("class_type") == "CLIPTextEncode":
+                node.setdefault("inputs", {})["text"] = prompt
+                break
+
+    # Inject seed, optional size/steps/cfg, and uploaded reference image
+    for node in wf.values():
+        if not isinstance(node, dict):
+            continue
+        ctype = node.get("class_type", "")
+        inp = node.get("inputs", {})
+        if not isinstance(inp, dict):
+            continue
+
+        if ctype == "KSampler":
+            if "seed" in inp:
+                inp["seed"] = int(seed)
+            if steps is not None and "steps" in inp:
+                inp["steps"] = int(steps)
+            if cfg_scale is not None and "cfg" in inp:
+                inp["cfg"] = float(cfg_scale)
+            # Only modify denoise for static img2img workflows; I2V video workflows must keep denoise=1.0
+            if uploaded_image and not is_video_wf and "denoise" in inp:
+                inp["denoise"] = max(0.05, min(1.0, float(denoise)))
+        elif ctype == "KSamplerAdvanced":
+            if "noise_seed" in inp and inp.get("add_noise") != "disable":
+                inp["noise_seed"] = int(seed)
+            # Only override steps if single KSamplerAdvanced (avoid corrupting dual high/low-noise Wan 2.2 splits)
+            if steps is not None and ksampler_adv_count == 1 and "steps" in inp:
+                inp["steps"] = int(steps)
+            if cfg_scale is not None and "cfg" in inp:
+                inp["cfg"] = float(cfg_scale)
+        elif ctype == "WanVideoSampler":
+            if "seed" in inp:
+                inp["seed"] = int(seed)
+            if steps is not None and "steps" in inp:
+                inp["steps"] = int(steps)
+            if cfg_scale is not None and "cfg" in inp:
+                inp["cfg"] = float(cfg_scale)
+        elif ctype == "RandomNoise" and "noise_seed" in inp:
+            inp["noise_seed"] = int(seed)
+        elif ctype in ("Seed (rgthree)", "CR Seed") and "seed" in inp:
+            inp["seed"] = int(seed)
+        elif ctype == "BasicScheduler" and steps is not None and "steps" in inp:
+            inp["steps"] = int(steps)
+        elif ctype in ("CFGGuider", "DualCFGGuider") and cfg_scale is not None and "cfg" in inp:
+            inp["cfg"] = float(cfg_scale)
+        elif ctype in _SIZE_NODE_TYPES:
+            if width is not None and "width" in inp:
                 inp["width"] = int(width)
-            if "height" in inp:
+            if height is not None and "height" in inp:
                 inp["height"] = int(height)
-        elif uploaded_image and ctype == "LoadImage":
+        elif uploaded_image and ctype in ("LoadImage", "VHS_LoadImage", "LoadImageMask"):
             inp["image"] = uploaded_image
 
     return wf

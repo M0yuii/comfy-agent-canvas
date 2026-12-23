@@ -4,9 +4,10 @@
 
 ## 两种参数注入方式
 
-1. **零修改自动识别（推荐）**
+1. **零修改自动识别（推荐，支持生图与生视频）**
    - 直接把 ComfyUI 导出的原始 API JSON 放进来即可。
-   - 引擎会自动定位主 `KSampler`、对应的正/负向 `CLIPTextEncode`、`EmptyLatentImage / EmptySD3LatentImage` 和 `LoadImage`，自动替换提示词、尺寸、步数、种子与参考图。
+   - 引擎会自动定位 `KSampler` / `KSamplerAdvanced` / `SamplerCustomAdvanced` / `CFGGuider` / `WanVideoSampler`、对应的正/负向提示词节点（支持上游链路追踪）、尺寸潜空间节点（含 `EmptyHunyuanLatentVideo`、`EmptyLTXVLatentVideo`、`WanImageToVideo`、`WanVideoImageToVideoEncode`）与 `LoadImage / VHS_LoadImage`。
+   - 视频工作流推荐在网页端勾选「保留工作流原设尺寸/步数/CFG」（或 MCP 传 `keep_workflow_params: true`），只替换提示词、种子与首帧参考图，不破坏原工作流的分辨率与高低噪双采样步数拆分；输出端同时兼容 `SaveVideo`、`VHS_VideoCombine`（MP4 / WebM / GIF）与 `SaveImage`。
 
 2. **精准占位符模式（进阶）**
    - 如果你的工作流包含多个采样器或自定义节点，可以在 JSON 中手动写占位符：

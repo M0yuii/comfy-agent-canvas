@@ -56,6 +56,7 @@ def main() -> None:
                 upscale_denoise=float(args.get("upscale_denoise", 0.35)),
                 image_path=str(args.get("image_path", "") or ""),
                 denoise=float(args.get("denoise", 0.65)),
+                keep_workflow_params=bool(args.get("keep_workflow_params", False)),
             )
         elif action == "gallery_list":
             items = list_gallery(

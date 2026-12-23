@@ -155,6 +155,9 @@
     .preview-box img {
       max-width: 100%; max-height: 540px; display: block; border-radius: 12px; cursor: zoom-in;
     }
+    .preview-box video {
+      max-width: 100%; max-height: 540px; display: block; border-radius: 12px; background: #090b12;
+    }
     .placeholder { color: #8892b8; font-size: 14px; text-align: center; padding: 24px; line-height: 1.7; }
     .meta-bar {
       display: flex; align-items: center; justify-content: space-between;
@@ -166,17 +169,23 @@
     .recent-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 9px; }
     .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; }
     .thumb {
-      aspect-ratio: 1 / 1; border-radius: 12px; overflow: hidden;
+      position: relative; aspect-ratio: 1 / 1; border-radius: 12px; overflow: hidden;
       border: 1px solid rgba(184, 168, 255, 0.22); background: rgba(8, 11, 26, 0.7);
       cursor: pointer; transition: transform 0.15s, border-color 0.15s;
     }
     .thumb:hover { transform: translateY(-2px); border-color: var(--border-hi); }
-    .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .thumb img, .thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .vid-badge {
+      position: absolute; right: 5px; bottom: 5px; font-size: 11px; line-height: 1;
+      padding: 3px 5px; border-radius: 6px; background: rgba(9, 12, 26, 0.82); color: #ffd97d;
+      pointer-events: none;
+    }
     .gal-card {
       background: rgba(14, 18, 40, 0.82); border: 1px solid var(--border);
       border-radius: 16px; overflow: hidden; display: flex; flex-direction: column;
     }
     .gal-card img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; cursor: zoom-in; }
+    .gal-card video { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; background: #090b12; display: block; }
     .gal-info { padding: 10px; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 6px; }
     .gal-prompt {
       color: #e9e4ff; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
@@ -247,6 +256,13 @@
               <div class="label-row"><label for="unet">本地 UNET 模型</label></div>
               <select id="unet"></select>
             </div>
+            <div id="customWfWrap" style="display:none;">
+              <div class="label-row"><label>自定义 / 视频工作流选项</label></div>
+              <label style="display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:#cfe8ff;cursor:pointer;padding:8px 10px;border-radius:12px;background:rgba(12,16,36,0.65);border:1px solid rgba(184,168,255,0.22);width:100%;">
+                <input id="keepWfParams" type="checkbox" checked style="width:auto;accent-color:#67d4ff;" />
+                保留工作流原设尺寸/步数/CFG（视频推荐）
+              </label>
+            </div>
           </div>
 
           <div class="field">
@@ -260,8 +276,8 @@
               </div>
             </div>
             <div class="row2">
-              <input id="width" type="number" min="512" max="1536" step="64" value="1024" />
-              <input id="height" type="number" min="512" max="1536" step="64" value="1024" />
+              <input id="width" type="number" min="256" max="2048" step="16" value="1024" />
+              <input id="height" type="number" min="256" max="2048" step="16" value="1024" />
             </div>
           </div>
 
@@ -288,7 +304,7 @@
 
           <div class="field">
             <div class="label-row">
-              <label>图生图 / 改图参考（可选）</label>
+              <label>参考图（图生图 / 图生视频首帧，可选）</label>
               <div class="mini-actions">
                 <label class="mini-btn" style="cursor:pointer;">
                   上传参考图
@@ -337,7 +353,7 @@
             <span id="metaText"></span>
             <div class="mini-actions">
               <button type="button" class="mini-btn" onclick="reuseCurrentMeta()">复用全部参数</button>
-              <button type="button" class="mini-btn" onclick="sendCurrentToImg2Img()">送去改图</button>
+              <button type="button" id="sendToImg2ImgBtn" class="mini-btn" onclick="sendCurrentToImg2Img()">送去改图</button>
               <a id="dlLink" class="mini-btn" href="#" download>保存原图</a>
             </div>
           </div>
@@ -638,6 +654,7 @@
       const wf = document.getElementById("workflow").value;
       document.getElementById("ckptWrap").style.display = wf === "sdxl_standard" ? "block" : "none";
       document.getElementById("unetWrap").style.display = wf === "flux_unet" ? "block" : "none";
+      document.getElementById("customWfWrap").style.display = wf.startsWith("custom:") ? "block" : "none";
     }
 
     function appendChar(idx) {
@@ -738,18 +755,32 @@
       document.getElementById("clearRefBtn").style.display = "none";
     }
 
+    function isVideoItem(item) {
+      if (!item) return false;
+      if (item.media_type === "video") return true;
+      return /\.(mp4|webm|mov|mkv)$/i.test(item.name || "");
+    }
+
     function showPreview(item) {
       STATE.currentPreview = item;
       const box = document.getElementById("previewBox");
-      const previewUrl = item.url + "?mode=preview";
-      box.innerHTML = `<img src="${previewUrl}" alt="preview" onclick="window.open('${item.url}', '_blank')" />`;
+      const isVid = isVideoItem(item);
+      if (isVid) {
+        box.innerHTML = `<video src="${item.url}" controls autoplay loop muted playsinline></video>`;
+      } else {
+        const previewUrl = item.url + "?mode=preview";
+        box.innerHTML = `<img src="${previewUrl}" alt="preview" onclick="window.open('${item.url}', '_blank')" />`;
+      }
       document.getElementById("metaBar").style.display = "flex";
       const m = item.meta || {};
       const desc = m.seed ? `种子 ${m.seed} · ${m.width || ""}×${m.height || ""} · ${m.elapsed_sec || "?"}s` : item.name;
       document.getElementById("metaText").textContent = desc;
+      const img2imgBtn = document.getElementById("sendToImg2ImgBtn");
+      if (img2imgBtn) img2imgBtn.style.display = isVid ? "none" : "inline-flex";
       const dl = document.getElementById("dlLink");
       dl.href = item.url;
-      dl.download = item.name || "canvas.png";
+      dl.download = item.name || (isVid ? "canvas.mp4" : "canvas.png");
+      dl.textContent = isVid ? "保存视频" : "保存原图";
     }
 
     function reuseMeta(meta) {
@@ -762,8 +793,11 @@
       if (meta.cfg) document.getElementById("cfg").value = meta.cfg;
       if (meta.seed) document.getElementById("seed").value = meta.seed;
       if (meta.workflow) {
-        document.getElementById("workflow").value = meta.workflow;
-        onWorkflowChange();
+        const wfEl = document.getElementById("workflow");
+        if ([...wfEl.options].some(o => o.value === meta.workflow)) {
+          wfEl.value = meta.workflow;
+          onWorkflowChange();
+        }
       }
       if (meta.checkpoint) {
         fillSelect("checkpoint", STATE.assets.checkpoints, meta.checkpoint, "自动选择首个本地 Checkpoint");
@@ -772,9 +806,13 @@
         fillSelect("unet", STATE.assets.unets, meta.unet, "自动选择首个本地 UNET");
       }
       document.getElementById("upscale2k").checked = !!(meta.upscale && meta.upscale > 1.01);
-      if (Array.isArray(meta.loras) && meta.loras.length) {
+      if (Array.isArray(meta.loras)) {
         document.getElementById("loraList").innerHTML = "";
-        meta.loras.forEach(l => addLoraRow(l.name, l.strength));
+        if (meta.loras.length) {
+          meta.loras.forEach(l => addLoraRow(l.name, l.strength));
+        } else {
+          addLoraRow();
+        }
       }
       document.querySelector(".tab-btn").click();
       const status = document.getElementById("status");
@@ -787,7 +825,7 @@
     }
 
     function sendToImg2Img(item) {
-      if (!item) return;
+      if (!item || isVideoItem(item)) return;
       STATE.refImageBase64 = "";
       STATE.refImagePath = item.path || item.name;
       STATE.refImageName = item.name;
@@ -811,31 +849,38 @@
         // Recent small grid in draw tab (always show up to 12 from main gallery)
         if (source === "main") {
           STATE.mainGalleryItems = items;
-          document.getElementById("recentGrid").innerHTML = items.slice(0, 12).map((it, i) =>
-            `<div class="thumb" title="${escapeHtml(it.name)}" onclick="showPreview(STATE.mainGalleryItems[${i}])"><img src="${it.url}?mode=thumb" loading="lazy" /></div>`
-          ).join("") || `<span class="hint">画库还是空的，快画第一张吧！</span>`;
+          document.getElementById("recentGrid").innerHTML = items.slice(0, 12).map((it, i) => {
+            const mediaHtml = isVideoItem(it)
+              ? `<video src="${it.url}" muted loop playsinline preload="metadata"></video><span class="vid-badge">🎬</span>`
+              : `<img src="${it.url}?mode=thumb" loading="lazy" />`;
+            return `<div class="thumb" title="${escapeHtml(it.name)}" onclick="showPreview(STATE.mainGalleryItems[${i}])">${mediaHtml}</div>`;
+          }).join("") || `<span class="hint">画库还是空的，快画第一张吧！</span>`;
         }
 
         // Full gallery tab
         document.getElementById("fullGalleryGrid").innerHTML = items.map((it, i) => {
           const p = (it.meta && it.meta.prompt) ? it.meta.prompt : it.name;
           const canDel = it.source === "main";
+          const isVid = isVideoItem(it);
+          const mediaHtml = isVid
+            ? `<video src="${it.url}" controls loop muted playsinline preload="metadata"></video>`
+            : `<img src="${it.url}?mode=thumb" loading="lazy" onclick="window.open('${it.url}', '_blank')" />`;
           return `
             <div class="gal-card">
-              <img src="${it.url}?mode=thumb" loading="lazy" onclick="window.open('${it.url}', '_blank')" />
+              ${mediaHtml}
               <div class="gal-info">
-                <div class="gal-prompt" title="${escapeHtml(p)}">${escapeHtml(p)}</div>
+                <div class="gal-prompt" title="${escapeHtml(p)}">${isVid ? "🎬 " : ""}${escapeHtml(p)}</div>
                 <div>${escapeHtml(it.mtime)} · ${it.size_kb} KB</div>
                 <div class="mini-actions">
                   ${it.meta ? `<button class="mini-btn" onclick="reuseMeta(STATE.galleryItems[${i}].meta)">复用</button>` : ""}
-                  <button class="mini-btn" onclick="sendToImg2Img(STATE.galleryItems[${i}])">改图</button>
+                  ${!isVid ? `<button class="mini-btn" onclick="sendToImg2Img(STATE.galleryItems[${i}])">改图</button>` : ""}
                   <a class="mini-btn" href="${it.url}" download="${escapeHtml(it.name)}">下载</a>
                   ${canDel ? `<button class="mini-btn danger" onclick="delGalleryItem('${escapeHtml(it.name)}')">删</button>` : ""}
                 </div>
               </div>
             </div>
           `;
-        }).join("") || `<span class="hint">该画库里还没有图片</span>`;
+        }).join("") || `<span class="hint">该画库里还没有作品</span>`;
 
         document.querySelectorAll("#gallerySourceChips .chip").forEach(c => {
           c.classList.toggle("active", c.getAttribute("onclick").includes(`'${source}'`));
@@ -867,10 +912,12 @@
         status.textContent = `正在调起本地 ComfyUI 画板出图中... ${sec}s`;
       }, 1000);
 
+      const chosenWf = document.getElementById("workflow").value;
+      const keepWfParams = chosenWf.startsWith("custom:") && document.getElementById("keepWfParams").checked;
       const payload = {
         prompt,
         negative_prompt: document.getElementById("neg").value,
-        workflow: document.getElementById("workflow").value,
+        workflow: chosenWf,
         checkpoint: document.getElementById("checkpoint").value,
         unet: document.getElementById("unet").value,
         width: parseInt(document.getElementById("width").value || "1024", 10),
@@ -884,7 +931,8 @@
         image_base64: STATE.refImageBase64,
         image_path: STATE.refImagePath,
         image_filename: STATE.refImageName || "input.png",
-        denoise: parseFloat(document.getElementById("denoise").value || "0.6")
+        denoise: parseFloat(document.getElementById("denoise").value || "0.6"),
+        keep_workflow_params: keepWfParams
       };
 
       try {
@@ -900,8 +948,8 @@
           status.textContent = "出图失败：" + (data.error || res.statusText);
         } else {
           status.className = "status ok";
-          status.textContent = `出图完成！耗时 ${data.elapsed_sec}s · 种子 ${data.seed}`;
-          showPreview({ name: data.filename, url: data.url, path: data.file_path, meta: data.meta });
+          status.textContent = `${data.media_type === "video" ? "视频生成" : "出图"}完成！耗时 ${data.elapsed_sec}s · 种子 ${data.seed}`;
+          showPreview({ name: data.filename, media_type: data.media_type, url: data.url, path: data.file_path, meta: data.meta });
           loadGallery("main");
         }
       } catch (e) {

@@ -34,6 +34,57 @@ from .workflows import (
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _ASSET_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+VIDEO_EXTS = {".mp4", ".webm", ".mov", ".mkv"}
+MEDIA_EXTS = IMG_EXTS | VIDEO_EXTS
+MEDIA_MIME = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+    ".mkv": "video/x-matroska",
+}
+
+
+def is_video_ext(ext: str) -> bool:
+    return ext.lower() in VIDEO_EXTS
+
+
+def _pick_best_output(outputs: dict[str, Any]) -> dict[str, Any] | None:
+    """Select the primary generated file from ComfyUI history outputs.
+
+    Handles SaveImage, PreviewImage, VHS_VideoCombine (puts mp4/webm under 'gifs'),
+    and native ComfyUI SaveVideo (puts mp4 under 'images' with animated=[true] or under 'videos').
+    """
+    candidates: list[tuple[int, dict[str, Any]]] = []
+    for node_out in outputs.values():
+        if not isinstance(node_out, dict):
+            continue
+        for key in ("videos", "gifs", "images"):
+            items = node_out.get(key)
+            if not items or not isinstance(items, list):
+                continue
+            for item in items:
+                if not isinstance(item, dict) or not item.get("filename"):
+                    continue
+                ext = Path(str(item["filename"])).suffix.lower()
+                is_output = item.get("type", "output") == "output"
+                if is_video_ext(ext):
+                    rank = 0 if is_output else 1
+                elif ext == ".gif":
+                    rank = 2 if is_output else 3
+                elif is_output:
+                    rank = 4
+                else:
+                    rank = 5
+                candidates.append((rank, item))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda pair: pair[0])
+    return candidates[0][1]
 
 
 def http_json(url: str, data: dict[str, Any] | None = None, timeout: int = 30) -> Any:
@@ -324,6 +375,7 @@ def generate_image(
     image_bytes: bytes | None = None,
     image_filename: str = "input.png",
     denoise: float = 0.65,
+    keep_workflow_params: bool = False,
     timeout_sec: int = 300,
 ) -> dict[str, Any]:
     if not prompt or not str(prompt).strip():
@@ -365,8 +417,8 @@ def generate_image(
             if isinstance(item, dict) and item.get("name"):
                 lora_chain.append((str(item["name"]), float(item.get("strength", 0.85))))
 
-    actual_w = max(512, min(1536, int(width or c.get("default_width", 1024))))
-    actual_h = max(512, min(1536, int(height or c.get("default_height", 1024))))
+    actual_w = max(256, min(2048, int(width or c.get("default_width", 1024))))
+    actual_h = max(256, min(2048, int(height or c.get("default_height", 1024))))
     actual_seed = int(seed) if seed is not None else random.randint(1, 2**31 - 1)
     actual_steps = max(4, min(60, int(preset_steps if preset_steps is not None else c.get("default_steps", 20))))
     actual_cfg = float(preset_cfg if preset_cfg is not None else c.get("default_cfg", 5.5))
@@ -374,8 +426,9 @@ def generate_image(
     actual_scheduler = (scheduler or str(c.get("default_scheduler", "simple"))).strip()
     actual_neg = negative_prompt if negative_prompt is not None else str(c.get("default_negative_prompt", ""))
 
-    # Auto-fallback to first installed model if user didn't configure one yet
-    assets = discover_assets(c)
+    # Auto-fallback to first installed model if user didn't configure one yet (skip for custom workflows)
+    is_custom_wf = chosen_wf.startswith("custom:")
+    assets = discover_assets(c) if not is_custom_wf else {"checkpoints": [], "unets": [], "clips": [], "vaes": []}
     actual_ckpt = (checkpoint or str(c.get("default_checkpoint", ""))).strip()
     if not actual_ckpt and assets["checkpoints"]:
         actual_ckpt = assets["checkpoints"][0]
@@ -397,18 +450,22 @@ def generate_image(
         src = resolve_image_file(image_path, c)
         uploaded_name = upload_image_bytes(c["comfy_url"], src.name, src.read_bytes())
 
-    if chosen_wf.startswith("custom:"):
+    if is_custom_wf:
         wf_obj = build_custom_workflow(
             chosen_wf.split(":", 1)[1],
             prompt=prompt,
-            negative_prompt=actual_neg,
-            width=actual_w,
-            height=actual_h,
+            negative_prompt=negative_prompt if (keep_workflow_params or negative_prompt is not None) else None,
+            width=None if (keep_workflow_params or width is None) else actual_w,
+            height=None if (keep_workflow_params or height is None) else actual_h,
             seed=actual_seed,
-            steps=actual_steps,
-            cfg_scale=actual_cfg,
+            steps=None if (keep_workflow_params or preset_steps is None) else actual_steps,
+            cfg_scale=None if (keep_workflow_params or preset_cfg is None) else actual_cfg,
             uploaded_image=uploaded_name,
             denoise=denoise,
+            default_width=actual_w,
+            default_height=actual_h,
+            default_steps=actual_steps,
+            default_cfg=actual_cfg,
         )
     elif chosen_wf == "flux_unet":
         wf_obj = build_flux_unet_workflow(
@@ -451,55 +508,63 @@ def generate_image(
         )
 
     t0 = time.time()
+    effective_timeout = max(int(timeout_sec or 300), 900 if chosen_wf.startswith("custom:") else 300)
     res = http_json(f"{c['comfy_url']}/prompt", {"prompt": wf_obj})
     prompt_id = res.get("prompt_id")
     if not prompt_id:
         raise RuntimeError(f"ComfyUI 拒绝了任务：{res}")
 
-    deadline = t0 + timeout_sec
-    image_info = None
+    deadline = t0 + effective_timeout
+    media_info = None
+    completed = False
     while time.time() < deadline:
         time.sleep(0.8)
         hist = http_json(f"{c['comfy_url']}/history/{prompt_id}")
         if prompt_id in hist:
+            completed = True
             entry = hist[prompt_id]
             status_obj = entry.get("status", {})
             if status_obj.get("status_str") == "error":
                 raise RuntimeError(f"ComfyUI 执行出错：{json.dumps(status_obj, ensure_ascii=False)}")
             outputs = entry.get("outputs", {})
-            for node_out in outputs.values():
-                imgs = node_out.get("images")
-                if imgs:
-                    image_info = imgs[0]
-                    break
+            media_info = _pick_best_output(outputs)
             break
 
-    if not image_info:
-        raise TimeoutError(f"出图超时（>{timeout_sec}s，prompt_id={prompt_id}）")
+    if not media_info:
+        if completed:
+            raise RuntimeError(
+                "ComfyUI 已执行完成，但未在输出节点中找到图片或视频文件（请检查工作流是否包含 SaveImage / SaveVideo / VHS_VideoCombine 等保存节点）"
+            )
+        raise TimeoutError(f"生成超时（>{effective_timeout}s，prompt_id={prompt_id}）")
 
     params = urllib.parse.urlencode({
-        "filename": image_info["filename"],
-        "subfolder": image_info.get("subfolder", ""),
-        "type": image_info.get("type", "output"),
+        "filename": media_info["filename"],
+        "subfolder": media_info.get("subfolder", ""),
+        "type": media_info.get("type", "output"),
     })
-    with _OPENER.open(f"{c['comfy_url']}/view?{params}", timeout=30) as resp:
-        img_bytes = resp.read()
+    with _OPENER.open(f"{c['comfy_url']}/view?{params}", timeout=120) as resp:
+        media_bytes = resp.read()
+
+    orig_ext = Path(media_info["filename"]).suffix.lower()
+    out_ext = orig_ext if orig_ext in MEDIA_EXTS else ".png"
+    media_type = "video" if is_video_ext(out_ext) else "image"
 
     data_dir = get_data_dir()
     data_dir.mkdir(parents=True, exist_ok=True)
-    last_draw = data_dir / "last_draw.png"
-    last_draw.write_bytes(img_bytes)
+    last_draw = data_dir / (f"last_draw{out_ext}" if media_type == "video" else "last_draw.png")
+    last_draw.write_bytes(media_bytes)
 
     gal_dir = get_gallery_dir(c)
     gal_dir.mkdir(parents=True, exist_ok=True)
     ts = time.strftime("%Y%m%d_%H%M%S")
-    out_name = f"canvas_{ts}_{actual_seed}.png"
+    out_name = f"canvas_{ts}_{actual_seed}{out_ext}"
     out_file = gal_dir / out_name
-    out_file.write_bytes(img_bytes)
+    out_file.write_bytes(media_bytes)
 
     elapsed = round(time.time() - t0, 1)
     meta = {
         "filename": out_name,
+        "media_type": media_type,
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "elapsed_sec": elapsed,
         "workflow": chosen_wf,
@@ -525,9 +590,10 @@ def generate_image(
     return {
         "ok": True,
         "filename": out_name,
+        "media_type": media_type,
         "file_path": str(out_file),
         "last_draw_path": str(last_draw),
-        "comfy_filename": image_info["filename"],
+        "comfy_filename": media_info["filename"],
         "elapsed_sec": elapsed,
         "seed": actual_seed,
         "meta": meta,
@@ -553,7 +619,7 @@ def list_gallery(source: str = "main", limit: int = 30) -> list[dict[str, Any]]:
         if not gdir.is_dir():
             continue
         for f in gdir.iterdir():
-            if not f.is_file() or f.suffix.lower() not in IMG_EXTS:
+            if not f.is_file() or f.suffix.lower() not in MEDIA_EXTS:
                 continue
             mtime = f.stat().st_mtime
             meta_path = gdir / f"{f.stem}.meta.json"
@@ -569,6 +635,7 @@ def list_gallery(source: str = "main", limit: int = 30) -> list[dict[str, Any]]:
                     "source": gid,
                     "source_label": label,
                     "name": f.name,
+                    "media_type": "video" if is_video_ext(f.suffix) else "image",
                     "path": str(f),
                     "size_kb": round(f.stat().st_size / 1024, 1),
                     "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(mtime)),
@@ -585,7 +652,7 @@ def get_gallery_file(source: str, filename: str) -> Path:
     c = load_config()
     for _, _, gdir in _resolve_gallery_source(source, c):
         cand = gdir / filename
-        if cand.is_file() and cand.suffix.lower() in IMG_EXTS:
+        if cand.is_file() and cand.suffix.lower() in MEDIA_EXTS:
             return cand
     raise FileNotFoundError(f"在画库 {source} 中找不到 {filename}")
 
@@ -616,6 +683,9 @@ def read_image_base64(img_path: Path, max_side: int = 1024) -> tuple[str, str]:
 
 def make_thumbnail_bytes(img_path: Path, max_side: int = 360) -> tuple[bytes, str]:
     """Generate WebP thumbnail if Pillow is installed, otherwise gracefully return original."""
+    ext = img_path.suffix.lower()
+    if is_video_ext(ext) or ext == ".gif":
+        return img_path.read_bytes(), MEDIA_MIME.get(ext, "application/octet-stream")
     try:
         from PIL import Image
         import io

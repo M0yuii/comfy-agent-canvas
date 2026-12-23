@@ -17,7 +17,7 @@ GitHub 上已有不少重型 ComfyUI MCP，适合折腾节点连线的高阶玩�
 - **三种工作流全兼容**：
   1. **通用 Checkpoint 模式**：通吃 SDXL / Illustrious / Pony / NoobAI / SD1.5。
   2. **分离式 UNET 模式**：支持 Krea2 / Flux / Z-Image / Lumina 等 UNET + CLIP + VAE 架构。
-  3. **自定义 API 工作流导入**：在 ComfyUI 点「导出 (API)」贴进网页端或放进 `workflows/` 目录，自动识别提示词/尺寸/种子节点。
+  3. **自定义 API 工作流导入（含视频工作流）**：在 ComfyUI 点「导出 (API)」贴进网页端或放进 `workflows/` 目录，自动识别生图与主流生视频节点（Wan 2.1/2.2、LTX-2、HunyuanVideo、Kijai WanVideoWrapper、SaveVideo / VHS_VideoCombine），支持上传图生视频首帧参考图、保留工作流原设分辨率/步数/CFG，以及共享画廊直接循环播放与拖拽进度条。
 - **多模态视觉验收与伙伴画库互看**：AI 画完后可直接收到预览图自己检查构图；支持配置多个只读伙伴画库（例如让两只 AI 互相浏览对方画库里的作品）。
 
 ---

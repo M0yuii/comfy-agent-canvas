@@ -20,11 +20,13 @@ if str(REPO_ROOT) not in sys.path:
 
 from core.config import get_extra_galleries, get_gallery_dir, load_config, save_config
 from core.engine import (
+    MEDIA_MIME,
     check_status,
     discover_assets,
     generate_client_configs,
     generate_image,
     get_gallery_file,
+    is_video_ext,
     list_gallery,
     make_thumbnail_bytes,
 )
@@ -56,7 +58,64 @@ class CanvasHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", cache)
         self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+
+    def _send_file_range(self, file_path: Path, content_type: str, cache: str = "public, max-age=3600") -> None:
+        total = file_path.stat().st_size
+        range_hdr = self.headers.get("Range", "").strip()
+        start = 0
+        end = max(0, total - 1)
+        is_partial = False
+
+        if range_hdr.startswith("bytes=") and total > 0:
+            spec = range_hdr[len("bytes=") :].split(",", 1)[0].strip()
+            if "-" in spec:
+                s_part, e_part = spec.split("-", 1)
+                try:
+                    if s_part == "":
+                        suffix = int(e_part)
+                        start = max(0, total - suffix)
+                        end = total - 1
+                    else:
+                        start = int(s_part)
+                        end = int(e_part) if e_part else total - 1
+                        end = min(end, total - 1)
+                except ValueError:
+                    start, end = 0, total - 1
+                if start < 0 or start >= total or start > end:
+                    self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                    self.send_header("Content-Range", f"bytes */{total}")
+                    self.end_headers()
+                    return
+                is_partial = True
+
+        length = (end - start + 1) if total > 0 else 0
+        self.send_response(HTTPStatus.PARTIAL_CONTENT if is_partial else HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length))
+        if is_partial:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+        self.send_header("Cache-Control", cache)
+        self.end_headers()
+
+        if length <= 0:
+            return
+        try:
+            with file_path.open("rb") as fp:
+                fp.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = fp.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
 
     def _read_json_body(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length", "0") or 0)
@@ -118,23 +177,17 @@ class CanvasHandler(BaseHTTPRequestHandler):
                 source = urllib.parse.unquote(parts[0])
                 filename = urllib.parse.unquote(parts[1])
                 img_file = get_gallery_file(source, filename)
+                ext = img_file.suffix.lower()
                 mode = qs.get("mode", ["raw"])[0]
-                if mode == "thumb":
+                if not is_video_ext(ext) and ext != ".gif" and mode == "thumb":
                     data, mime = make_thumbnail_bytes(img_file, max_side=360)
                     self._send_bytes(data, mime, cache="public, max-age=3600")
-                elif mode == "preview":
+                elif not is_video_ext(ext) and ext != ".gif" and mode == "preview":
                     data, mime = make_thumbnail_bytes(img_file, max_side=1280)
                     self._send_bytes(data, mime, cache="public, max-age=3600")
                 else:
-                    ext = img_file.suffix.lower()
-                    mime = {
-                        ".png": "image/png",
-                        ".jpg": "image/jpeg",
-                        ".jpeg": "image/jpeg",
-                        ".webp": "image/webp",
-                        ".gif": "image/gif",
-                    }.get(ext, "application/octet-stream")
-                    self._send_bytes(img_file.read_bytes(), mime, cache="public, max-age=3600")
+                    mime = MEDIA_MIME.get(ext, "application/octet-stream")
+                    self._send_file_range(img_file, mime, cache="public, max-age=3600")
                 return
 
             self._send_json({"ok": False, "error": "Not found"}, HTTPStatus.NOT_FOUND)
@@ -214,6 +267,7 @@ class CanvasHandler(BaseHTTPRequestHandler):
                     image_bytes=img_bytes,
                     image_filename=img_filename,
                     denoise=float(body.get("denoise", 0.65) or 0.65),
+                    keep_workflow_params=bool(body.get("keep_workflow_params", False)),
                 )
                 q_name = urllib.parse.quote(res["filename"])
                 res["url"] = f"/api/image/main/{q_name}"
