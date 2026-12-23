@@ -1,0 +1,1010 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>✦ Comfy Agent Canvas · 极简本地画板控制台</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg-card: rgba(18, 22, 48, 0.80);
+      --bg-input: rgba(8, 11, 26, 0.74);
+      --border: rgba(184, 168, 255, 0.26);
+      --border-hi: #ffd97d;
+      --text: #f4f2ff;
+      --muted: #a6b0d4;
+      --accent-1: #67d4ff;
+      --accent-2: #b388ff;
+      --accent-3: #ff9ed2;
+      --ok: #86efac;
+      --err: #fca5a5;
+    }
+    body {
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 14% 12%, rgba(103, 212, 255, 0.18), transparent 40%),
+        radial-gradient(circle at 86% 18%, rgba(179, 136, 255, 0.22), transparent 44%),
+        radial-gradient(circle at 50% 95%, rgba(255, 158, 210, 0.12), transparent 45%),
+        linear-gradient(160deg, #090c1a 0%, #111530 55%, #181130 100%);
+      padding: 18px 16px 48px;
+    }
+    .wrap { max-width: 1200px; margin: 0 auto; }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; margin-bottom: 16px; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand h1 {
+      font-size: 20px; letter-spacing: 0.3px;
+      background: linear-gradient(95deg, #bfefff, #f7e6ff, #ffd97d);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 6px 12px; border-radius: 999px; font-size: 12px;
+      background: rgba(20, 26, 56, 0.78); border: 1px solid var(--border); color: var(--muted);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #94a3b8; }
+    .dot.on { background: var(--ok); box-shadow: 0 0 8px rgba(134, 239, 172, 0.8); }
+    .dot.off { background: var(--err); }
+    .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .nav-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 7px 14px; border-radius: 999px; cursor: pointer;
+      background: rgba(25, 30, 62, 0.75); border: 1px solid var(--border);
+      color: #e6e2ff; text-decoration: none; font-size: 13px; transition: all 0.2s;
+    }
+    .nav-btn:hover, .nav-btn.active {
+      border-color: var(--border-hi); background: rgba(45, 50, 100, 0.9); color: #fff;
+    }
+    .tabs {
+      display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap;
+    }
+    .tab-btn {
+      padding: 9px 18px; border-radius: 14px; cursor: pointer;
+      background: rgba(18, 22, 48, 0.65); border: 1px solid var(--border);
+      color: var(--muted); font-size: 14px; font-weight: 600; transition: all 0.2s;
+    }
+    .tab-btn.active {
+      background: linear-gradient(95deg, rgba(103, 212, 255, 0.24), rgba(179, 136, 255, 0.28));
+      border-color: var(--border-hi); color: #fff;
+    }
+    .pane { display: none; }
+    .pane.active { display: block; }
+    .grid {
+      display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr); gap: 18px; align-items: start;
+    }
+    .grid-eq {
+      display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start;
+    }
+    @media (max-width: 960px) {
+      .grid, .grid-eq { grid-template-columns: minmax(0, 1fr); }
+    }
+    .card {
+      min-width: 0;
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: 20px; padding: 20px; backdrop-filter: blur(16px);
+      box-shadow: 0 14px 36px rgba(4, 6, 20, 0.45);
+    }
+    .card h2 {
+      font-size: 15px; margin-bottom: 14px; color: #e9e4ff;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .field { margin-bottom: 13px; }
+    .label-row {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; margin-bottom: 6px; flex-wrap: wrap;
+    }
+    label { font-size: 13px; font-weight: 600; color: #d9d4ff; }
+    .hint { font-size: 12px; color: var(--muted); line-height: 1.5; }
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+    .chip {
+      padding: 4px 10px; border-radius: 999px; cursor: pointer;
+      border: 1px solid rgba(184, 168, 255, 0.32); background: rgba(12, 16, 36, 0.65);
+      color: #cfe8ff; font-size: 12px; transition: all 0.15s;
+    }
+    .chip:hover, .chip.active {
+      border-color: var(--border-hi); background: rgba(179, 136, 255, 0.25); color: #fff;
+    }
+    textarea, input[type="text"], input[type="number"], select {
+      width: 100%; padding: 9px 12px; border-radius: 12px;
+      border: 1px solid rgba(184, 168, 255, 0.28); background: var(--bg-input);
+      color: #f8f7ff; font-size: 13.5px; font-family: inherit; outline: none;
+      transition: border-color 0.2s;
+    }
+    textarea:focus, input:focus, select:focus { border-color: var(--border-hi); }
+    textarea { resize: vertical; line-height: 1.5; }
+    .row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 11px; }
+    .row3 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+    .range-wrap { display: flex; align-items: center; gap: 10px; }
+    .range-wrap input[type="range"] { flex: 1; accent-color: var(--accent-2); }
+    .range-val { min-width: 38px; text-align: right; font-size: 13px; color: #ffd97d; font-weight: 600; }
+    .lora-list { display: flex; flex-direction: column; gap: 8px; }
+    .lora-item {
+      display: grid; grid-template-columns: 1fr 110px auto; gap: 8px; align-items: center;
+      background: rgba(10, 14, 34, 0.6); padding: 8px; border-radius: 12px;
+      border: 1px solid rgba(184, 168, 255, 0.18);
+    }
+    .btn-primary {
+      width: 100%; padding: 13px 18px; border: none; border-radius: 14px;
+      background: linear-gradient(95deg, var(--accent-1), var(--accent-2), var(--accent-3));
+      color: #0b0e1d; font-weight: 800; font-size: 15px; cursor: pointer;
+      transition: transform 0.15s, opacity 0.2s; margin-top: 4px;
+    }
+    .btn-primary:hover { transform: translateY(-1px); }
+    .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
+    .mini-btn {
+      padding: 6px 12px; border-radius: 10px; cursor: pointer;
+      border: 1px solid rgba(184, 168, 255, 0.32); background: rgba(25, 30, 62, 0.82);
+      color: #f4f2ff; font-size: 12px; text-decoration: none; display: inline-flex; align-items: center; gap: 5px;
+    }
+    .mini-btn:hover { border-color: var(--border-hi); }
+    .mini-btn.danger:hover { border-color: var(--err); color: var(--err); }
+    .status {
+      margin-top: 10px; font-size: 13px; color: var(--muted); min-height: 20px; text-align: center;
+    }
+    .status.err { color: var(--err); }
+    .status.ok { color: var(--ok); }
+    .preview-box {
+      width: 100%; min-height: 360px; border-radius: 16px;
+      background: rgba(8, 11, 26, 0.65); border: 1px dashed rgba(184, 168, 255, 0.28);
+      display: flex; align-items: center; justify-content: center; overflow: hidden;
+    }
+    .preview-box img {
+      max-width: 100%; max-height: 540px; display: block; border-radius: 12px; cursor: zoom-in;
+    }
+    .placeholder { color: #8892b8; font-size: 14px; text-align: center; padding: 24px; line-height: 1.7; }
+    .meta-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; margin-top: 12px; flex-wrap: wrap; font-size: 12px; color: #b7c0e0;
+    }
+    .mini-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .recent-wrap { margin-top: 18px; }
+    .recent-title { font-size: 14px; font-weight: 700; color: #d9d4ff; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
+    .recent-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 9px; }
+    .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; }
+    .thumb {
+      aspect-ratio: 1 / 1; border-radius: 12px; overflow: hidden;
+      border: 1px solid rgba(184, 168, 255, 0.22); background: rgba(8, 11, 26, 0.7);
+      cursor: pointer; transition: transform 0.15s, border-color 0.15s;
+    }
+    .thumb:hover { transform: translateY(-2px); border-color: var(--border-hi); }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .gal-card {
+      background: rgba(14, 18, 40, 0.82); border: 1px solid var(--border);
+      border-radius: 16px; overflow: hidden; display: flex; flex-direction: column;
+    }
+    .gal-card img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; cursor: zoom-in; }
+    .gal-info { padding: 10px; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 6px; }
+    .gal-prompt {
+      color: #e9e4ff; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+      overflow: hidden; line-height: 1.4; min-height: 33px;
+    }
+    .code-box {
+      position: relative; max-width: 100%; background: rgba(7, 10, 22, 0.9); border: 1px solid rgba(184, 168, 255, 0.26);
+      border-radius: 12px; padding: 12px; font-family: Consolas, Menlo, monospace; font-size: 12px;
+      color: #cfe8ff; overflow-x: auto; white-space: pre; line-height: 1.5; max-height: 260px;
+    }
+    .ref-strip {
+      display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px;
+      background: rgba(12, 16, 36, 0.7); border: 1px dashed rgba(184, 168, 255, 0.3);
+    }
+    .ref-strip img { width: 52px; height: 52px; border-radius: 8px; object-fit: cover; }
+    .divider { height: 1px; background: rgba(184, 168, 255, 0.16); margin: 14px 0; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div class="brand">
+        <h1 id="appTitle">✦ Comfy Agent Canvas ✦</h1>
+        <div class="status-pill" id="statusPill">
+          <span class="dot" id="statusDot"></span>
+          <span id="statusText">正在检测 ComfyUI...</span>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button class="nav-btn" onclick="bootstrap(true)">↻ 刷新本地模型</button>
+        <a class="nav-btn" id="comfyNativeLink" href="http://127.0.0.1:8188" target="_blank" rel="noopener">原生节点界面 ↗</a>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" onclick="switchTab('draw', this)">✦ 极简画板</button>
+      <button class="tab-btn" onclick="switchTab('gallery', this)">🖼 共享画廊</button>
+      <button class="tab-btn" onclick="switchTab('settings', this)">⚙ 设置与 AI 接入</button>
+    </div>
+
+    <!-- TAB 1: DRAW -->
+    <div id="pane-draw" class="pane active">
+      <div class="grid">
+        <div class="card">
+          <div class="field">
+            <div class="label-row">
+              <label for="prompt">正向提示词（支持中英文画面描述）</label>
+              <div class="chips" id="charChips"></div>
+            </div>
+            <textarea id="prompt" rows="4" placeholder="例如：cute purple-haired catgirl sitting by a starry window, warm sunlight, masterpiece"></textarea>
+          </div>
+
+          <div class="field">
+            <div class="label-row"><label for="neg">反向提示词</label></div>
+            <textarea id="neg" rows="2"></textarea>
+          </div>
+
+          <div class="field row2">
+            <div>
+              <div class="label-row"><label for="workflow">工作流模式</label></div>
+              <select id="workflow" onchange="onWorkflowChange()"></select>
+            </div>
+            <div id="ckptWrap">
+              <div class="label-row"><label for="checkpoint">本地 Checkpoint 模型</label></div>
+              <select id="checkpoint"></select>
+            </div>
+            <div id="unetWrap" style="display:none;">
+              <div class="label-row"><label for="unet">本地 UNET 模型</label></div>
+              <select id="unet"></select>
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="label-row">
+              <label>画幅尺寸</label>
+              <div class="chips">
+                <button type="button" class="chip active" onclick="setSize(1024, 1024, this)">1:1 方形</button>
+                <button type="button" class="chip" onclick="setSize(1344, 768, this)">16:9 横屏</button>
+                <button type="button" class="chip" onclick="setSize(768, 1344, this)">9:16 竖屏</button>
+                <button type="button" class="chip" onclick="setSize(1152, 896, this)">4:3 插画</button>
+              </div>
+            </div>
+            <div class="row2">
+              <input id="width" type="number" min="512" max="1536" step="64" value="1024" />
+              <input id="height" type="number" min="512" max="1536" step="64" value="1024" />
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="label-row">
+              <label>✨ 一键配方与放大</label>
+              <div class="chips" id="stylePresetChips"></div>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:6px;flex-wrap:wrap;">
+              <span id="presetHint" class="hint">使用当前选择的模型与 LoRA 直接出图</span>
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#ffd97d;cursor:pointer;">
+                <input id="upscale2k" type="checkbox" style="width:auto;accent-color:#ffd97d;" /> 开启 2K 放大精修 (1.5x)
+              </label>
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="label-row">
+              <label>画风 LoRA 叠加（支持多张本地 LoRA）</label>
+              <button type="button" class="mini-btn" onclick="addLoraRow()">+ 添加 LoRA</button>
+            </div>
+            <div class="lora-list" id="loraList"></div>
+          </div>
+
+          <div class="field">
+            <div class="label-row">
+              <label>图生图 / 改图参考（可选）</label>
+              <div class="mini-actions">
+                <label class="mini-btn" style="cursor:pointer;">
+                  上传参考图
+                  <input type="file" id="refFile" accept="image/*" style="display:none;" onchange="onRefFilePick(this)" />
+                </label>
+                <button type="button" class="mini-btn" id="clearRefBtn" style="display:none;" onclick="clearRefImage()">清除参考图</button>
+              </div>
+            </div>
+            <div id="refBox" class="ref-strip" style="display:none;">
+              <img id="refThumb" src="" alt="ref" />
+              <div style="flex:1;">
+                <div id="refName" style="font-size:12px;color:#e9e4ff;margin-bottom:4px;"></div>
+                <div class="range-wrap">
+                  <span class="hint">重绘幅度</span>
+                  <input id="denoise" type="range" min="0.1" max="0.95" step="0.05" value="0.6" oninput="document.getElementById('denoiseVal').textContent=this.value" />
+                  <span id="denoiseVal" class="range-val">0.6</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="field row3">
+            <div>
+              <div class="label-row"><label for="steps">步数</label></div>
+              <input id="steps" type="number" min="4" max="60" value="20" />
+            </div>
+            <div>
+              <div class="label-row"><label for="cfg">CFG</label></div>
+              <input id="cfg" type="number" min="1" max="15" step="0.5" value="5.5" />
+            </div>
+            <div>
+              <div class="label-row"><label for="seed">随机种子</label></div>
+              <input id="seed" type="text" placeholder="留空随机" />
+            </div>
+          </div>
+
+          <button id="goBtn" class="btn-primary" onclick="startDraw()">✨ 一键调起本地画板出图</button>
+          <div id="status" class="status"></div>
+        </div>
+
+        <div class="card">
+          <div class="preview-box" id="previewBox">
+            <div class="placeholder">填好提示词点一下按钮<br/>主人的作品和 AI 画的图会自动统一归档到共享画库</div>
+          </div>
+          <div class="meta-bar" id="metaBar" style="display:none;">
+            <span id="metaText"></span>
+            <div class="mini-actions">
+              <button type="button" class="mini-btn" onclick="reuseCurrentMeta()">复用全部参数</button>
+              <button type="button" class="mini-btn" onclick="sendCurrentToImg2Img()">送去改图</button>
+              <a id="dlLink" class="mini-btn" href="#" download>保存原图</a>
+            </div>
+          </div>
+
+          <div class="recent-wrap">
+            <div class="recent-title">
+              <span>最近共享画库（主人 &amp; AI 共同作品）</span>
+              <button class="mini-btn" onclick="loadGallery()">刷新</button>
+            </div>
+            <div class="recent-grid" id="recentGrid"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: GALLERY -->
+    <div id="pane-gallery" class="pane">
+      <div class="card">
+        <h2>
+          <span>🖼 共享画廊（支持参数一键复用与多画库只读浏览）</span>
+          <div class="chips" id="gallerySourceChips"></div>
+        </h2>
+        <div class="hint" style="margin-bottom:14px;padding:10px 14px;border-radius:12px;background:rgba(103,212,255,0.08);border:1px solid rgba(103,212,255,0.22);color:#d7e9ff;">
+          💡 <b>使用说明：</b>你在画板里画的图、或者接入的 AI 帮你画的图，都会自动归档到这里。点击图片可放大查看原图；点卡片下方的<b>「复用参数」</b>会一键把提示词、模型和 LoRA 回填到画板；点<b>「垫图改图」</b>会直接设为参考图进入图生图模式；如果在配置文件里挂了其他 AI 的画库，点右上角标签还能随时切换偷看。
+        </div>
+        <div class="gallery-grid" id="fullGalleryGrid"></div>
+      </div>
+    </div>
+
+    <!-- TAB 3: SETTINGS & AI CLIENTS -->
+    <div id="pane-settings" class="pane">
+      <div class="card" style="margin-bottom:16px;padding:14px 18px;background:rgba(179,136,255,0.10);border-color:rgba(179,136,255,0.30);">
+        <div style="font-size:13px;color:#efeaff;line-height:1.7;">
+          💡 <b>3 步极速上手：</b>① 先在<b>左侧</b>确认 ComfyUI 地址（默认 <code>http://127.0.0.1:8188</code>），填好 ComfyUI 安装根目录即可开启「没开时后台静默自动启动」，挑好你的默认工作流与模型后点<b>「保存全部配置」</b>；② 如果你有自己的 ComfyUI 高级工作流，在左下角把导出的 API JSON 粘贴导入即可复用；③ 在<b>右侧</b>按你用的 AI 工具（Antigravity / Claude / Cursor / Trae / Cherry Studio / 大肥鱼）点一下<b>「复制」</b>贴进对方配置文件，重启 AI 客户端后它就能直接操控这个画板画图啦！
+        </div>
+      </div>
+      <div class="grid-eq">
+        <div class="card">
+          <h2>⚙ 本地 ComfyUI 与默认模型配置</h2>
+          <div class="field">
+            <div class="label-row"><label for="cfgComfyUrl">ComfyUI API 地址</label></div>
+            <input id="cfgComfyUrl" type="text" placeholder="http://127.0.0.1:8188" />
+          </div>
+          <div class="field">
+            <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;">
+              <input id="cfgAutoStart" type="checkbox" style="width:auto;accent-color:#67d4ff;" />
+              ComfyUI 未启动时自动后台静默拉起（无黑框窗口）
+            </label>
+          </div>
+          <div class="field row2">
+            <div>
+              <div class="label-row"><label for="cfgComfyRoot">ComfyUI 根目录（整合包或安装目录）</label></div>
+              <input id="cfgComfyRoot" type="text" placeholder="例如 E:\ComfyUI_windows_portable" />
+            </div>
+            <div>
+              <div class="label-row"><label for="cfgStartArgs">启动附加参数</label></div>
+              <input id="cfgStartArgs" type="text" placeholder="--windows-standalone-build" />
+            </div>
+          </div>
+          <div class="field">
+            <div class="label-row"><label for="cfgGalleryDir">共享画库目录（留空默认 data/gallery）</label></div>
+            <input id="cfgGalleryDir" type="text" placeholder="留空使用默认目录，或填自定义绝对路径" />
+          </div>
+          <div class="divider"></div>
+          <div class="field row2">
+            <div>
+              <div class="label-row"><label for="cfgDefaultWf">默认工作流</label></div>
+              <select id="cfgDefaultWf"></select>
+            </div>
+            <div>
+              <div class="label-row"><label for="cfgDefaultCkpt">默认 Checkpoint（SDXL模式）</label></div>
+              <select id="cfgDefaultCkpt"></select>
+            </div>
+          </div>
+          <div class="field row3">
+            <div>
+              <div class="label-row"><label for="cfgDefaultUnet">默认 UNET</label></div>
+              <select id="cfgDefaultUnet"></select>
+            </div>
+            <div>
+              <div class="label-row"><label for="cfgDefaultClip">默认 CLIP</label></div>
+              <select id="cfgDefaultClip"></select>
+            </div>
+            <div>
+              <div class="label-row"><label for="cfgDefaultVae">默认 VAE</label></div>
+              <select id="cfgDefaultVae"></select>
+            </div>
+          </div>
+          <div class="field row3">
+            <div>
+              <div class="label-row"><label for="cfgClipType">CLIP Type</label></div>
+              <select id="cfgClipType"></select>
+            </div>
+            <div>
+              <div class="label-row"><label for="cfgSampler">默认采样器</label></div>
+              <select id="cfgSampler"></select>
+            </div>
+            <div>
+              <div class="label-row"><label for="cfgScheduler">默认调度器</label></div>
+              <select id="cfgScheduler"></select>
+            </div>
+          </div>
+          <div class="field">
+            <div class="label-row"><label for="cfgCharsJson">角色/场景快捷胶囊配置（JSON）</label></div>
+            <textarea id="cfgCharsJson" rows="5" style="font-family:Consolas,monospace;font-size:12px;"></textarea>
+          </div>
+          <button class="btn-primary" onclick="saveSettings()">💾 保存全部配置</button>
+          <div id="cfgStatus" class="status"></div>
+
+          <div class="divider"></div>
+          <h2>📦 导入自定义 ComfyUI API 工作流 JSON</h2>
+          <p class="hint" style="margin-bottom:8px;">在 ComfyUI 里点「工作流 → 导出 (API)」，把 JSON 贴进来即可自动识别提示词/尺寸/种子节点。</p>
+          <div class="field">
+            <input id="impWfName" type="text" placeholder="工作流英文名（如 my_flux_lora）" />
+          </div>
+          <div class="field">
+            <textarea id="impWfJson" rows="4" placeholder="粘贴 ComfyUI 导出的 API JSON 内容..."></textarea>
+          </div>
+          <button class="mini-btn" onclick="importWorkflow()">导入并启用工作流</button>
+          <div id="impStatus" class="status" style="text-align:left;"></div>
+        </div>
+
+        <div class="card">
+          <h2>🤖 一键接入各家 AI 客户端（已自动填好本机路径）</h2>
+          <p class="hint" style="margin-bottom:12px;">
+            下面配置直接复用本工具的 <b>data/config.json</b> 与共享画库。无论你用 Antigravity、Claude、Cursor、Trae、OpenClaw 还是 WhaleLife，粘贴即可让 AI 直接操控你的本地画板！
+          </p>
+
+          <div class="field">
+            <div class="label-row">
+              <label>1. 通用 MCP 配置（Antigravity / Claude Desktop / Cursor / Trae / Cherry Studio）</label>
+              <button class="mini-btn" onclick="copyText('mcpJsonBox', this)">复制 JSON</button>
+            </div>
+            <div class="code-box" id="mcpJsonBox"></div>
+          </div>
+
+          <div class="field">
+            <div class="label-row">
+              <label>2. Claude Code 一行命令注册</label>
+              <button class="mini-btn" onclick="copyText('claudeCliBox', this)">复制命令</button>
+            </div>
+            <div class="code-box" id="claudeCliBox"></div>
+          </div>
+
+          <div class="field">
+            <div class="label-row">
+              <label>3. WhaleLife（大肥鱼）社区插件目录</label>
+              <button class="mini-btn" onclick="copyText('whaleBox', this)">复制路径</button>
+            </div>
+            <div class="code-box" id="whaleBox"></div>
+          </div>
+
+          <div class="field">
+            <div class="label-row">
+              <label>4. 配套 Agent Skill 提示词指南路径</label>
+              <button class="mini-btn" onclick="copyText('skillBox', this)">复制路径</button>
+            </div>
+            <div class="code-box" id="skillBox"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let STATE = {
+      config: {},
+      assets: { checkpoints: [], unets: [], clips: [], clip_types: [], vaes: [], loras: [], samplers: [], schedulers: [], workflows: [] },
+      galleries: [],
+      mainGalleryItems: [],
+      galleryItems: [],
+      currentGallerySource: "main",
+      activePreset: "default",
+      currentPreview: null,
+      refImageBase64: "",
+      refImagePath: "",
+      refImageName: ""
+    };
+
+    function switchTab(id, btn) {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll(".pane").forEach(p => p.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById("pane-" + id).classList.add("active");
+      if (id === "gallery") loadGallery(STATE.currentGallerySource);
+    }
+
+    function fillSelect(elId, options, selected, emptyLabel) {
+      const el = document.getElementById(elId);
+      if (!el) return;
+      const list = Array.isArray(options) ? options : [];
+      const values = list.map(opt => (typeof opt === "object" ? opt.id : opt));
+      let html = emptyLabel !== undefined ? `<option value="">${emptyLabel}</option>` : "";
+      html += list.map(opt => {
+        const val = typeof opt === "object" ? opt.id : opt;
+        const txt = typeof opt === "object" ? opt.name : opt;
+        return `<option value="${escapeHtml(val)}">${escapeHtml(txt)}</option>`;
+      }).join("");
+      if (selected && !values.includes(selected)) {
+        html += `<option value="${escapeHtml(selected)}">${escapeHtml(selected)}（已保存·当前离线）</option>`;
+      }
+      el.innerHTML = html;
+      if (selected && [...el.options].some(o => o.value === selected)) {
+        el.value = selected;
+      }
+    }
+
+    function escapeHtml(s) {
+      return String(s ?? "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+    }
+
+    async function bootstrap(refresh = false) {
+      try {
+        const res = await fetch("/api/bootstrap" + (refresh ? "?refresh=1" : ""));
+        const data = await res.json();
+        if (!data.ok) return;
+        STATE.config = data.config || {};
+        STATE.assets = data.assets || STATE.assets;
+        STATE.galleries = data.galleries || [];
+
+        const st = data.status || {};
+        const dot = document.getElementById("statusDot");
+        const stTxt = document.getElementById("statusText");
+        document.getElementById("comfyNativeLink").href = st.comfy_url || "http://127.0.0.1:8188";
+        if (st.online) {
+          dot.className = "dot on";
+          const vram = st.vram_total_gb ? ` · 显存 ${st.vram_free_gb ?? "?"}/${st.vram_total_gb} GB` : "";
+          stTxt.textContent = `ComfyUI 在线${vram}`;
+        } else {
+          dot.className = "dot off";
+          stTxt.textContent = st.auto_start ? "ComfyUI 待机（出图自动拉起）" : "ComfyUI 离线（请先启动或开自动拉起）";
+        }
+
+        // Draw pane selects & defaults
+        fillSelect("workflow", STATE.assets.workflows, STATE.config.default_workflow);
+        fillSelect("checkpoint", STATE.assets.checkpoints, STATE.config.default_checkpoint, "自动选择首个本地 Checkpoint");
+        fillSelect("unet", STATE.assets.unets, STATE.config.default_unet, "自动选择首个本地 UNET");
+        document.getElementById("neg").value = document.getElementById("neg").value || STATE.config.default_negative_prompt || "";
+        document.getElementById("steps").value = STATE.config.default_steps || 20;
+        document.getElementById("cfg").value = STATE.config.default_cfg || 5.5;
+        onWorkflowChange();
+
+        // Character chips
+        const chars = STATE.config.character_presets || [];
+        document.getElementById("charChips").innerHTML = chars.map((c, idx) =>
+          `<button type="button" class="chip" onclick="appendChar(${idx})">+ ${escapeHtml(c.label)}</button>`
+        ).join("");
+
+        // Style preset chips
+        const presets = STATE.config.style_presets || [];
+        document.getElementById("stylePresetChips").innerHTML = presets.map((p, idx) =>
+          `<button type="button" class="chip ${p.id === STATE.activePreset ? 'active' : ''}" onclick="selectPreset('${escapeHtml(p.id)}', this)">${escapeHtml(p.label)}</button>`
+        ).join("");
+
+        // Ensure at least one LoRA row exists & refresh options on existing rows
+        const loraListEl = document.getElementById("loraList");
+        if (!loraListEl.children.length) {
+          addLoraRow();
+        } else {
+          refreshLoraSelects();
+        }
+
+        // Settings pane
+        document.getElementById("cfgComfyUrl").value = STATE.config.comfy_url || "";
+        document.getElementById("cfgAutoStart").checked = !!STATE.config.comfy_auto_start;
+        document.getElementById("cfgComfyRoot").value = STATE.config.comfy_root || "";
+        document.getElementById("cfgStartArgs").value = STATE.config.comfy_start_args || "";
+        document.getElementById("cfgGalleryDir").value = STATE.config.gallery_dir || "";
+        fillSelect("cfgDefaultWf", STATE.assets.workflows, STATE.config.default_workflow);
+        fillSelect("cfgDefaultCkpt", STATE.assets.checkpoints, STATE.config.default_checkpoint, "未指定");
+        fillSelect("cfgDefaultUnet", STATE.assets.unets, STATE.config.default_unet, "未指定");
+        fillSelect("cfgDefaultClip", STATE.assets.clips, STATE.config.default_clip, "未指定");
+        fillSelect("cfgDefaultVae", STATE.assets.vaes, STATE.config.default_vae, "未指定");
+        fillSelect("cfgClipType", STATE.assets.clip_types, STATE.config.default_clip_type);
+        fillSelect("cfgSampler", STATE.assets.samplers, STATE.config.default_sampler);
+        fillSelect("cfgScheduler", STATE.assets.schedulers, STATE.config.default_scheduler);
+        document.getElementById("cfgCharsJson").value = JSON.stringify(chars, null, 2);
+
+        // Client configs
+        const cli = data.clients || {};
+        document.getElementById("mcpJsonBox").textContent = cli.mcp_standard_json || "";
+        document.getElementById("claudeCliBox").textContent = cli.claude_code_cli || "";
+        document.getElementById("whaleBox").textContent = cli.whalelife_plugin_dir || "";
+        document.getElementById("skillBox").textContent = cli.skill_path || "";
+
+        // Gallery source chips
+        document.getElementById("gallerySourceChips").innerHTML = STATE.galleries.map(g =>
+          `<button class="chip ${g.id === STATE.currentGallerySource ? 'active' : ''}" onclick="loadGallery('${escapeHtml(g.id)}')">${escapeHtml(g.label)}</button>`
+        ).join("");
+
+        loadGallery(STATE.currentGallerySource);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    function onWorkflowChange() {
+      const wf = document.getElementById("workflow").value;
+      document.getElementById("ckptWrap").style.display = wf === "sdxl_standard" ? "block" : "none";
+      document.getElementById("unetWrap").style.display = wf === "flux_unet" ? "block" : "none";
+    }
+
+    function appendChar(idx) {
+      const item = (STATE.config.character_presets || [])[idx];
+      if (!item) return;
+      const el = document.getElementById("prompt");
+      const cur = el.value.trim();
+      el.value = cur ? cur + ", " + item.prompt : item.prompt;
+      el.focus();
+    }
+
+    function selectPreset(id, btn) {
+      STATE.activePreset = id;
+      btn.parentElement.querySelectorAll(".chip").forEach(c => c.classList.remove("active"));
+      btn.classList.add("active");
+      const found = (STATE.config.style_presets || []).find(p => p.id === id);
+      document.getElementById("presetHint").textContent = found ? (found.description || found.label) : "";
+      document.getElementById("upscale2k").checked = !!(found && found.upscale > 1.01);
+    }
+
+    function setSize(w, h, btn) {
+      document.getElementById("width").value = w;
+      document.getElementById("height").value = h;
+      btn.parentElement.querySelectorAll(".chip").forEach(c => c.classList.remove("active"));
+      btn.classList.add("active");
+    }
+
+    function buildLoraOptions(selectedName = "") {
+      const loras = STATE.assets.loras || [];
+      let opts = `<option value="">不使用 LoRA</option>`;
+      opts += loras.map(l => `<option value="${escapeHtml(l)}" ${l === selectedName ? "selected" : ""}>${escapeHtml(l)}</option>`).join("");
+      if (selectedName && !loras.includes(selectedName)) {
+        opts += `<option value="${escapeHtml(selectedName)}" selected>${escapeHtml(selectedName)}（已选）</option>`;
+      }
+      return opts;
+    }
+
+    function refreshLoraSelects() {
+      document.querySelectorAll("#loraList .lora-sel").forEach(sel => {
+        const cur = sel.value;
+        sel.innerHTML = buildLoraOptions(cur);
+        sel.value = cur;
+      });
+    }
+
+    function addLoraRow(name = "", strength = 0.85) {
+      const list = document.getElementById("loraList");
+      const row = document.createElement("div");
+      row.className = "lora-item";
+      const opts = buildLoraOptions(name);
+      row.innerHTML = `
+        <select class="lora-sel">${opts}</select>
+        <div class="range-wrap">
+          <input class="lora-str" type="range" min="0.1" max="1.6" step="0.05" value="${strength}" oninput="this.nextElementSibling.textContent=this.value" />
+          <span class="range-val">${strength}</span>
+        </div>
+        <button type="button" class="mini-btn danger" onclick="this.parentElement.remove()">×</button>
+      `;
+      list.appendChild(row);
+    }
+
+    function collectLoras() {
+      const out = [];
+      document.querySelectorAll("#loraList .lora-item").forEach(row => {
+        const name = row.querySelector(".lora-sel").value;
+        const strength = parseFloat(row.querySelector(".lora-str").value || "0.85");
+        if (name) out.push({ name, strength });
+      });
+      return out;
+    }
+
+    function onRefFilePick(input) {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        STATE.refImageBase64 = reader.result;
+        STATE.refImagePath = "";
+        STATE.refImageName = file.name;
+        showRefBox(reader.result, file.name);
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function showRefBox(thumbUrl, name) {
+      document.getElementById("refBox").style.display = "flex";
+      document.getElementById("clearRefBtn").style.display = "inline-flex";
+      document.getElementById("refThumb").src = thumbUrl;
+      document.getElementById("refName").textContent = "图生图参考：" + name;
+    }
+
+    function clearRefImage() {
+      STATE.refImageBase64 = "";
+      STATE.refImagePath = "";
+      STATE.refImageName = "";
+      document.getElementById("refFile").value = "";
+      document.getElementById("refBox").style.display = "none";
+      document.getElementById("clearRefBtn").style.display = "none";
+    }
+
+    function showPreview(item) {
+      STATE.currentPreview = item;
+      const box = document.getElementById("previewBox");
+      const previewUrl = item.url + "?mode=preview";
+      box.innerHTML = `<img src="${previewUrl}" alt="preview" onclick="window.open('${item.url}', '_blank')" />`;
+      document.getElementById("metaBar").style.display = "flex";
+      const m = item.meta || {};
+      const desc = m.seed ? `种子 ${m.seed} · ${m.width || ""}×${m.height || ""} · ${m.elapsed_sec || "?"}s` : item.name;
+      document.getElementById("metaText").textContent = desc;
+      const dl = document.getElementById("dlLink");
+      dl.href = item.url;
+      dl.download = item.name || "canvas.png";
+    }
+
+    function reuseMeta(meta) {
+      if (!meta) return;
+      if (meta.prompt) document.getElementById("prompt").value = meta.prompt;
+      if (meta.negative_prompt !== undefined) document.getElementById("neg").value = meta.negative_prompt;
+      if (meta.width) document.getElementById("width").value = meta.width;
+      if (meta.height) document.getElementById("height").value = meta.height;
+      if (meta.steps) document.getElementById("steps").value = meta.steps;
+      if (meta.cfg) document.getElementById("cfg").value = meta.cfg;
+      if (meta.seed) document.getElementById("seed").value = meta.seed;
+      if (meta.workflow) {
+        document.getElementById("workflow").value = meta.workflow;
+        onWorkflowChange();
+      }
+      if (meta.checkpoint) {
+        fillSelect("checkpoint", STATE.assets.checkpoints, meta.checkpoint, "自动选择首个本地 Checkpoint");
+      }
+      if (meta.unet) {
+        fillSelect("unet", STATE.assets.unets, meta.unet, "自动选择首个本地 UNET");
+      }
+      document.getElementById("upscale2k").checked = !!(meta.upscale && meta.upscale > 1.01);
+      if (Array.isArray(meta.loras) && meta.loras.length) {
+        document.getElementById("loraList").innerHTML = "";
+        meta.loras.forEach(l => addLoraRow(l.name, l.strength));
+      }
+      document.querySelector(".tab-btn").click();
+      const status = document.getElementById("status");
+      status.className = "status ok";
+      status.textContent = "已一键回填作品参数，可以直接微调后重新生成！";
+    }
+
+    function reuseCurrentMeta() {
+      if (STATE.currentPreview && STATE.currentPreview.meta) reuseMeta(STATE.currentPreview.meta);
+    }
+
+    function sendToImg2Img(item) {
+      if (!item) return;
+      STATE.refImageBase64 = "";
+      STATE.refImagePath = item.path || item.name;
+      STATE.refImageName = item.name;
+      showRefBox(item.url + "?mode=thumb", item.name);
+      document.querySelector(".tab-btn").click();
+    }
+
+    function sendCurrentToImg2Img() {
+      sendToImg2Img(STATE.currentPreview);
+    }
+
+    async function loadGallery(source = "main") {
+      STATE.currentGallerySource = source;
+      try {
+        const res = await fetch(`/api/gallery?source=${encodeURIComponent(source)}&limit=60`);
+        const data = await res.json();
+        if (!data.ok) return;
+        const items = data.items || [];
+        STATE.galleryItems = items;
+
+        // Recent small grid in draw tab (always show up to 12 from main gallery)
+        if (source === "main") {
+          STATE.mainGalleryItems = items;
+          document.getElementById("recentGrid").innerHTML = items.slice(0, 12).map((it, i) =>
+            `<div class="thumb" title="${escapeHtml(it.name)}" onclick="showPreview(STATE.mainGalleryItems[${i}])"><img src="${it.url}?mode=thumb" loading="lazy" /></div>`
+          ).join("") || `<span class="hint">画库还是空的，快画第一张吧！</span>`;
+        }
+
+        // Full gallery tab
+        document.getElementById("fullGalleryGrid").innerHTML = items.map((it, i) => {
+          const p = (it.meta && it.meta.prompt) ? it.meta.prompt : it.name;
+          const canDel = it.source === "main";
+          return `
+            <div class="gal-card">
+              <img src="${it.url}?mode=thumb" loading="lazy" onclick="window.open('${it.url}', '_blank')" />
+              <div class="gal-info">
+                <div class="gal-prompt" title="${escapeHtml(p)}">${escapeHtml(p)}</div>
+                <div>${escapeHtml(it.mtime)} · ${it.size_kb} KB</div>
+                <div class="mini-actions">
+                  ${it.meta ? `<button class="mini-btn" onclick="reuseMeta(STATE.galleryItems[${i}].meta)">复用</button>` : ""}
+                  <button class="mini-btn" onclick="sendToImg2Img(STATE.galleryItems[${i}])">改图</button>
+                  <a class="mini-btn" href="${it.url}" download="${escapeHtml(it.name)}">下载</a>
+                  ${canDel ? `<button class="mini-btn danger" onclick="delGalleryItem('${escapeHtml(it.name)}')">删</button>` : ""}
+                </div>
+              </div>
+            </div>
+          `;
+        }).join("") || `<span class="hint">该画库里还没有图片</span>`;
+
+        document.querySelectorAll("#gallerySourceChips .chip").forEach(c => {
+          c.classList.toggle("active", c.getAttribute("onclick").includes(`'${source}'`));
+        });
+      } catch (e) {}
+    }
+
+    async function delGalleryItem(filename) {
+      if (!confirm(`确定删除 ${filename} 吗？`)) return;
+      await fetch(`/api/gallery/${encodeURIComponent(filename)}`, { method: "DELETE" });
+      loadGallery(STATE.currentGallerySource);
+    }
+
+    async function startDraw() {
+      const prompt = document.getElementById("prompt").value.trim();
+      const status = document.getElementById("status");
+      if (!prompt) {
+        status.className = "status err";
+        status.textContent = "先填写正向提示词再出图哦";
+        return;
+      }
+      const btn = document.getElementById("goBtn");
+      btn.disabled = true;
+      status.className = "status";
+      let sec = 0;
+      status.textContent = "正在调起本地 ComfyUI 画板出图中... 0s";
+      const timer = setInterval(() => {
+        sec += 1;
+        status.textContent = `正在调起本地 ComfyUI 画板出图中... ${sec}s`;
+      }, 1000);
+
+      const payload = {
+        prompt,
+        negative_prompt: document.getElementById("neg").value,
+        workflow: document.getElementById("workflow").value,
+        checkpoint: document.getElementById("checkpoint").value,
+        unet: document.getElementById("unet").value,
+        width: parseInt(document.getElementById("width").value || "1024", 10),
+        height: parseInt(document.getElementById("height").value || "1024", 10),
+        steps: parseInt(document.getElementById("steps").value || "20", 10),
+        cfg: parseFloat(document.getElementById("cfg").value || "5.5"),
+        seed: document.getElementById("seed").value.trim() || null,
+        preset: STATE.activePreset !== "default" ? STATE.activePreset : "",
+        loras: collectLoras(),
+        upscale: document.getElementById("upscale2k").checked ? 1.5 : 1.0,
+        image_base64: STATE.refImageBase64,
+        image_path: STATE.refImagePath,
+        image_filename: STATE.refImageName || "input.png",
+        denoise: parseFloat(document.getElementById("denoise").value || "0.6")
+      };
+
+      try {
+        const res = await fetch("/api/draw", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        clearInterval(timer);
+        if (!res.ok || !data.ok) {
+          status.className = "status err";
+          status.textContent = "出图失败：" + (data.error || res.statusText);
+        } else {
+          status.className = "status ok";
+          status.textContent = `出图完成！耗时 ${data.elapsed_sec}s · 种子 ${data.seed}`;
+          showPreview({ name: data.filename, url: data.url, path: data.file_path, meta: data.meta });
+          loadGallery("main");
+        }
+      } catch (e) {
+        clearInterval(timer);
+        status.className = "status err";
+        status.textContent = "请求异常：" + e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function saveSettings() {
+      const st = document.getElementById("cfgStatus");
+      let chars = [];
+      try {
+        chars = JSON.parse(document.getElementById("cfgCharsJson").value || "[]");
+      } catch (e) {
+        st.className = "status err";
+        st.textContent = "角色胶囊 JSON 格式有误：" + e.message;
+        return;
+      }
+      const payload = {
+        comfy_url: document.getElementById("cfgComfyUrl").value.trim(),
+        comfy_auto_start: document.getElementById("cfgAutoStart").checked,
+        comfy_root: document.getElementById("cfgComfyRoot").value.trim(),
+        comfy_start_args: document.getElementById("cfgStartArgs").value.trim(),
+        gallery_dir: document.getElementById("cfgGalleryDir").value.trim(),
+        default_workflow: document.getElementById("cfgDefaultWf").value,
+        default_checkpoint: document.getElementById("cfgDefaultCkpt").value,
+        default_unet: document.getElementById("cfgDefaultUnet").value,
+        default_clip: document.getElementById("cfgDefaultClip").value,
+        default_vae: document.getElementById("cfgDefaultVae").value,
+        default_clip_type: document.getElementById("cfgClipType").value,
+        default_sampler: document.getElementById("cfgSampler").value,
+        default_scheduler: document.getElementById("cfgScheduler").value,
+        character_presets: chars
+      };
+      const res = await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (data.ok) {
+        st.className = "status ok";
+        st.textContent = "配置已保存并立即生效！";
+        bootstrap(true);
+      } else {
+        st.className = "status err";
+        st.textContent = "保存失败：" + (data.error || "未知错误");
+      }
+    }
+
+    async function importWorkflow() {
+      const st = document.getElementById("impStatus");
+      const name = document.getElementById("impWfName").value.trim();
+      const raw = document.getElementById("impWfJson").value.trim();
+      const res = await fetch("/api/workflows/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, workflow_json: raw })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        st.className = "status ok";
+        st.textContent = `导入成功：${data.imported.id}（共 ${data.imported.node_count} 个节点）`;
+        document.getElementById("impWfName").value = "";
+        document.getElementById("impWfJson").value = "";
+        bootstrap(false);
+      } else {
+        st.className = "status err";
+        st.textContent = "导入失败：" + (data.error || "未知错误");
+      }
+    }
+
+    function copyText(elId, btn) {
+      const txt = document.getElementById(elId).textContent;
+      const done = () => {
+        if (btn) {
+          const orig = btn.textContent;
+          btn.textContent = "已复制 ✓";
+          setTimeout(() => { btn.textContent = orig; }, 1500);
+        }
+      };
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(txt).then(done).catch(() => fallbackCopy(txt, done));
+      } else {
+        fallbackCopy(txt, done);
+      }
+    }
+
+    function fallbackCopy(txt, cb) {
+      const ta = document.createElement("textarea");
+      ta.value = txt;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); cb(); } catch (e) { alert("复制失败，请手动选中复制"); }
+      document.body.removeChild(ta);
+    }
+
+    bootstrap(false);
+  </script>
+</body>
+</html>

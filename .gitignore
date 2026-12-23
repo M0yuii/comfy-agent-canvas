@@ -1,0 +1,15 @@
+# Runtime data, user config & generated gallery
+data/
+.env
+*.log
+
+# Python caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node / IDE / OS
+node_modules/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,5 @@
+id: comfy-canvas
+name: Comfy Agent Canvas (极简画板)
+version: 1.0.0
+description: 零依赖本地 ComfyUI 极简画板与共享画库插件，支持文生图、图生图、多 LoRA 叠加、自动拉起与自定义工作流，适用于 WhaleLife Agent。
+entry: ./index.ts
